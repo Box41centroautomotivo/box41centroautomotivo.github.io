@@ -49,6 +49,13 @@
   tr.grupo td { background: var(--cartao2); border-top: 2px solid var(--laranja); }
   tr.grupo .escolha { max-width: 320px; }
   tr.no-grupo td:first-child { border-left: 3px solid var(--laranja); }
+  tr.opcao td { background: var(--cartao2); padding-left: 18px; }
+  tr.opcao.escolhida td { border-left: 4px solid var(--verde); }
+  tr.na-opcao td:first-child { border-left: 3px solid var(--azul); }
+  .opcoes { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; max-width: 420px; }
+  .opcoes button { text-align: left; padding: 10px 12px; background: var(--cartao2); color: var(--texto); border: 1px solid var(--borda); font-weight: 600; }
+  .opcoes button[aria-pressed="true"] { background: var(--verde); border-color: var(--verde); color: #000; }
+  .opcoes button.nenhuma[aria-pressed="true"] { background: var(--vermelho); border-color: var(--vermelho); }
   .normal-riscado { text-decoration: line-through; color: var(--suave); font-weight: 400; margin-right: 6px; }
   .etiqueta { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: .78rem; font-weight: 700; color: #000; white-space: nowrap; }
   .e-pend { background: var(--amarelo); } .e-cli { background: var(--verde); } .e-ofi { background: var(--azul); } .e-rec { background: var(--vermelho); }
@@ -104,7 +111,7 @@
   <div class="nao-imprimir" style="margin-top:8px"><a href="./" style="color:var(--laranja)">Ver o andamento das suas OS (Acompanhe sua OS)</a></div></footer>
 
 <script>
-const VERSAO_PAGINA = "aprovar 5.52";
+const VERSAO_PAGINA = "aprovar 5.55";
 const SUPABASE = "https://sgzcsdsdjuspcdaxxggb.supabase.co";
 const CHAVE = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNnemNzZHNkanVzcGNkYXh4Z2diIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI4NjI0MTUsImV4cCI6MjEwODQzODQxNX0.0LobydfLKEfC9XZdBGOIN88ycAapcEosOxLHa3rz1Yg";
 const $ = (id) => document.getElementById(id);
@@ -114,11 +121,14 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const dataBr = (s) => { if (!s) return ""; const [d, h] = String(s).replace("T", " ").split(" "); const [a, m, di] = d.split("-"); return `${di}/${m}/${a}` + (h ? " " + h.slice(0, 5) : ""); };
 const token = new URLSearchParams(location.search).get("t") || "";
 let dados = null, resposta = {};
+// 5.55: opção escolhida em cada grupo com opções (id da opção; 0 = não quero nenhuma).
+let escolhaOpcao = {};
 // 5.40: forma de pagamento escolhida pelo cliente (fica guardada entre uma tela e outra).
 const PG = { entrada: "", resto: "", bandeira: "", entradaParc: "" };
 const centavos = (v) => Math.round(v * 100) / 100;
 // 5.42: escolher o pagamento aprova os itens que ainda esperam resposta (menos os marcados "Não quero").
 let PAG_ITENS = { mostrados: [], aprovados: [], recusados: [], valor: 0 };
+let FALTA_OPCAO = "";
 
 /** 5.48: bandeiras do cartão com as taxas do crédito por parcela (vazio = banco antigo, usa os fatores). */
 function bandeirasLink() { return (dados.pagamento && dados.pagamento.bandeiras) || []; }
@@ -192,7 +202,8 @@ function secaoPagamento(base) {
       <label>Como vai pagar ${perc > 0 ? "o restante" : ""}
         <select id="pg-resto" ${est}>${opcoesResto(resto)}</select></label>
       ${PAG_ITENS.aprovados.length ? `<p class="meta" id="pg-aviso">Ao confirmar, você aprova ${PAG_ITENS.aprovados.length === 1 ? "o item que ainda espera" : "os " + PAG_ITENS.aprovados.length + " itens que ainda esperam"} sua resposta (${reais(PAG_ITENS.valor)})${PAG_ITENS.recusados.length ? ", recusa " + (PAG_ITENS.recusados.length === 1 ? "o item marcado" : "os " + PAG_ITENS.recusados.length + " itens marcados") + " com Não quero" : ""} e escolhe a forma de pagamento acima.</p>` : ""}
-      <button type="button" class="principal" id="pg-enviar">${PAG_ITENS.aprovados.length || PAG_ITENS.recusados.length ? "Aprovar e confirmar pagamento" : "Enviar forma de pagamento"}</button>
+      ${FALTA_OPCAO ? `<p class="meta">Escolha a opção de ${esc(FALTA_OPCAO)} acima para ver o valor certo e enviar o pagamento.</p>` : ""}
+      <button type="button" class="principal" id="pg-enviar" ${FALTA_OPCAO ? "disabled" : ""}>${PAG_ITENS.aprovados.length || PAG_ITENS.recusados.length ? "Aprovar e confirmar pagamento" : "Enviar forma de pagamento"}</button>
       <p class="erro" id="pg-erro" role="alert"></p>
     </section>`;
 }
@@ -268,7 +279,7 @@ function ligarPagamento(base) {
       if (r.erro === "A oficina alterou o orçamento, confira") {
         // O orçamento mudou depois que a página abriu: mostra os itens de novo para o cliente conferir.
         const atual = await rpc("portal_itens", { p_token: token });
-        if (!atual.erro) { dados = normalizar(atual); resposta = {}; }
+        if (!atual.erro) { dados = normalizar(atual); resposta = {}; escolhaOpcao = {}; }
         mostrar();
         $("pg-erro").textContent = "A oficina alterou o orçamento enquanto você via. Confira os itens e o valor e confirme de novo.";
         $("pg-erro").scrollIntoView({ block: "center" });
@@ -281,7 +292,7 @@ function ligarPagamento(base) {
       }
       const n = Number(r.aprovados_no_pagamento || 0);
       dados = normalizar(r);
-      resposta = {}; window.__motivo = "";
+      resposta = {}; escolhaOpcao = {}; window.__motivo = "";
       mostrar(n > 0 ? `Pronto! Itens respondidos e forma de pagamento enviada. A oficina já recebeu.` : "Forma de pagamento enviada! A oficina já recebeu.");
       window.scrollTo(0, 0);
     } catch (e) {
@@ -347,15 +358,56 @@ function etiqueta(l) {
     return `<span class="etiqueta ${cls}">${esc(l.situacao_texto)}</span>`;
   }
   switch (l.status) {
-    case "pendente": return `<span class="etiqueta e-pend">Aguardando sua resposta</span>`;
+    case "pendente": return `<span class="etiqueta e-pend">${l.opcao_id ? "Aguardando sua escolha"
+      : gruposOpcao().some((g) => g.id === l.grupo_id) ? "Vale para qualquer opção" : "Aguardando sua resposta"}</span>`;
     case "aprovado_cliente": return `<span class="etiqueta e-cli">Aprovado por você</span>`;
     case "aprovado_oficina": return `<span class="etiqueta e-ofi">Aprovado pela oficina</span>`;
     default: return `<span class="etiqueta e-rec">Recusado</span>`;
   }
 }
 
+// 5.55: grupos com opções (o cliente escolhe uma) que ainda esperam a escolha.
+const gruposOpcao = () => (dados.grupos || []).filter((g) => g.sem_escolha && dados.pode_aprovar);
+// A escolha vira a resposta de cada item: comuns e a opção escolhida aprovados, as outras opções recusadas.
+function aplicarEscolhas() {
+  gruposOpcao().forEach((g) => {
+    const op = escolhaOpcao[g.id];
+    dados.linhas.filter((l) => l.grupo_id === g.id && l.status === "pendente").forEach((l) => {
+      if (op === undefined) delete resposta[l.id];
+      else resposta[l.id] = op !== 0 && (!l.opcao_id || l.opcao_id === op);
+    });
+  });
+}
+function cabecalhoOpcoes(g, linhas) {
+  const op = escolhaOpcao[g.id];
+  const contada = (g.opcoes || []).find((o) => o.id === g.contada);
+  const comuns = linhas.filter((l) => !l.opcao_id).reduce((s, l) => s + Number(l.liquido), 0);
+  return `<tr class="grupo"><td colspan="8"><b>Escolha uma opção: ${esc(g.nome)}</b>
+    <div class="meta">Escolha uma das opções abaixo${comuns > 0 ? ` (os itens sem opção, ${reais(comuns)}, valem para qualquer uma)` : ""}.
+      ${op === undefined && contada ? `Até você escolher, o total mostra a mais cara (${esc(contada.nome)}).` : ""}</div>
+    <div class="opcoes" role="group" aria-label="Opções de ${esc(g.nome)}">
+      ${(g.opcoes || []).map((o) => `<button type="button" aria-pressed="${op === o.id}" data-gop="${g.id}" data-op="${o.id}">
+        ${op === o.id ? "✓ " : ""}Opção ${esc(o.nome)} · ${reais(Number(o.total) + comuns)}</button>`).join("")}
+      <button type="button" class="nenhuma" aria-pressed="${op === 0}" data-gop="${g.id}" data-op="0">Não quero nenhuma</button>
+    </div></td></tr>`;
+}
+function cabecalhoOpcao(l, linhas) {
+  const g = (dados.grupos || []).find((x) => x.id === l.grupo_id) || {};
+  const o = (g.opcoes || []).find((x) => x.id === l.opcao_id) || { nome: l.opcao_nome || "", total: 0 };
+  const escolhidaAgora = g.sem_escolha ? escolhaOpcao[g.id] === l.opcao_id : g.escolhida === l.opcao_id;
+  const texto = g.sem_escolha ? (escolhaOpcao[g.id] === undefined ? (g.contada === l.opcao_id ? "a mais cara" : "") : escolhidaAgora ? "sua escolha" : "")
+    : g.escolhida === l.opcao_id ? "escolhida" : g.escolhida ? "não escolhida" : "";
+  return `<tr class="opcao${escolhidaAgora ? " escolhida" : ""}"><td colspan="8"><b>Opção ${esc(o.nome)}</b> · ${reais(o.total)}${texto ? ` · ${texto}` : ""}</td></tr>`;
+}
+
 // 5.51: cabeçalho do grupo (peças e serviços que dependem um do outro): uma resposta só para o grupo todo.
 function cabecalhoGrupo(id, nome, linhas) {
+  const gOp = gruposOpcao().find((g) => g.id === id);
+  if (gOp) return cabecalhoOpcoes(gOp, linhas);
+  if ((dados.grupos || []).some((g) => g.id === id)) {
+    // Grupo com opções já respondido: só o nome.
+    return `<tr class="grupo"><td colspan="8"><b>Grupo: ${esc(nome)}</b></td></tr>`;
+  }
   const pendentes = linhas.filter((l) => l.status === "pendente");
   const pode = pendentes.length && dados.pode_aprovar;
   const todosSim = pode && pendentes.every((l) => resposta[l.id] === true);
@@ -370,13 +422,18 @@ function cabecalhoGrupo(id, nome, linhas) {
 }
 
 function linhasTabela() {
-  const vistos = new Set();
+  const vistos = new Set(), opVistas = new Set();
   let n = 0;
   return dados.linhas.map((l) => {
     let html = "";
     if (l.grupo_id && !vistos.has(l.grupo_id)) {
       vistos.add(l.grupo_id);
       html += cabecalhoGrupo(l.grupo_id, l.grupo_nome || "", dados.linhas.filter((x) => x.grupo_id === l.grupo_id));
+    }
+    // 5.55: cada opção com o próprio cabeçalho, uma embaixo da outra.
+    if (l.opcao_id && !opVistas.has(l.opcao_id)) {
+      opVistas.add(l.opcao_id);
+      html += cabecalhoOpcao(l);
     }
     return html + linhaTabela(l, ++n, !!l.grupo_id);
   }).join("");
@@ -391,7 +448,7 @@ function linhaTabela(l, n, emGrupo) {
     ? `${l.valor_normal ? `<span class="normal-riscado">${reais(l.valor_normal)}</span>` : ""}${rotuloGratis} ${reais(0)}`
     : reais(l.liquido);
   const naoQuerGrupo = emGrupo && l.status === "pendente" && resposta[l.id] === false;
-  return `<tr class="${[l.status === "recusado" || naoQuer || naoQuerGrupo ? "riscado" : "", emGrupo ? "no-grupo" : ""].join(" ")}">
+  return `<tr class="${[l.status === "recusado" || naoQuer || naoQuerGrupo ? "riscado" : "", l.opcao_id ? "na-opcao" : emGrupo ? "no-grupo" : ""].join(" ")}">
     <td class="num">#${n}</td>
     <td><div class="nome">${esc(l.descricao)}</div><div class="tipo">${l.tipo === "S" ? "Serviço" : l.tipo === "P" ? "Produto" : ""}</div></td>
     <td class="n" data-rotulo="Quantidade">${qtd(l.quantidade)}</td>
@@ -412,14 +469,20 @@ function mostrar(msg) {
   const c = $("conteudo");
   c.hidden = false;
   const t = dados.totais, of = dados.oficina_info || {}, carro = dados.carro || {};
+  aplicarEscolhas();
   const pend = dados.pode_aprovar ? dados.linhas.filter((l) => l.status === "pendente") : [];
-  const faltam = pend.filter((l) => resposta[l.id] === undefined).length;
+  // 5.55: grupo com opções conta como uma resposta só (a escolha).
+  const semOpcao = gruposOpcao().filter((g) => escolhaOpcao[g.id] === undefined);
+  FALTA_OPCAO = semOpcao.map((g) => g.nome).join(", ");
+  const idsGruposOp = new Set(gruposOpcao().map((g) => g.id));
+  const faltam = pend.filter((l) => resposta[l.id] === undefined && !idsGruposOp.has(l.grupo_id)).length + semOpcao.length;
   const escolhidoSim = pend.filter((l) => resposta[l.id] === true).reduce((s, l) => s + Number(l.liquido), 0);
   const algumNao = pend.some((l) => resposta[l.id] === false);
   const comEscolhas = Math.max(0, Number(t.ja_aprovado) + escolhidoSim - Number(t.desconto_os || 0));
   // Valor da forma de pagamento: o total da OS, ou o que vai ficar com as respostas (todas aprovadas enquanto faltam respostas).
   // 5.42: o pagamento aprova os pendentes que não foram marcados "Não quero" (os sem resposta contam como aprovados).
-  const aprovarNoPag = pend.filter((l) => resposta[l.id] !== false);
+  // 5.55: sem escolha, só a opção que conta (a mais cara) entra no valor.
+  const aprovarNoPag = pend.filter((l) => resposta[l.id] !== false && (l.conta !== false || resposta[l.id] === true));
   const valorAprovar = aprovarNoPag.reduce((s, l) => s + Number(l.liquido), 0);
   const valorPagamento = pend.length
     ? Math.max(0, centavos(Number(t.ja_aprovado) + valorAprovar - Number(t.desconto_os || 0)))
@@ -471,10 +534,10 @@ function mostrar(msg) {
       <h2>Quanto vai ficar</h2>
       ${t.aguardando > 0 && dados.pode_aprovar ? `
         <div class="linha"><span>Já aprovado</span><span>${reais(t.ja_aprovado)}</span></div>
-        <div class="linha"><span>Esperando sua resposta</span><span>${reais(t.aguardando)}</span></div>
+        <div class="linha"><span>Esperando sua resposta</span><span>${reais(valorAprovar)}</span></div>
         ${Number(t.desconto_os) > 0 ? `<div class="linha"><span>Desconto da OS</span><span>- ${reais(t.desconto_os)}</span></div>` : ""}
-        <div class="total"><span>${faltam ? "Se aprovar tudo, vai ficar" : "Com suas escolhas, vai ficar"}</span>
-          <span>${reais(faltam ? Math.max(0, Number(t.ja_aprovado) + Number(t.aguardando) - Number(t.desconto_os || 0)) : comEscolhas)}</span></div>`
+        <div class="total"><span>${faltam ? (semOpcao.length ? "Se aprovar tudo (com a opção mais cara), vai ficar" : "Se aprovar tudo, vai ficar") : "Com suas escolhas, vai ficar"}</span>
+          <span>${reais(faltam ? valorPagamento : comEscolhas)}</span></div>`
       : `
         ${Number(t.desconto_os) > 0 ? `<div class="linha"><span>Itens</span><span>${reais(t.liquido)}</span></div>
           <div class="linha"><span>Desconto da OS</span><span>- ${reais(t.desconto_os)}</span></div>` : ""}
@@ -485,7 +548,7 @@ function mostrar(msg) {
           <textarea id="motivo" maxlength="500" placeholder="Ex.: vou fazer depois, achei caro, já troquei essa peça…"></textarea>
         </div>
         <button type="button" class="principal" id="enviar" ${faltam ? "disabled" : ""}>
-          ${faltam ? `Responda ${faltam === 1 ? "1 item" : faltam + " itens"} para enviar` : "Enviar resposta"}</button>
+          ${faltam ? `Responda ${faltam === 1 ? "1 item" : faltam + " itens"}${semOpcao.length ? " (escolha a opção de " + esc(FALTA_OPCAO) + ")" : ""} para enviar` : "Enviar resposta"}</button>
         <p class="erro" id="erro-envio" role="alert"></p>` : ""}
       <div class="rapido nao-imprimir"><button type="button" class="secundario" id="imprimir">Imprimir</button></div>
     </section>
@@ -493,6 +556,10 @@ function mostrar(msg) {
   ligarPagamento(valorPagamento);
   const motivoAntes = window.__motivo || "";
   if ($("motivo")) { $("motivo").value = motivoAntes; $("motivo").addEventListener("input", (e) => (window.__motivo = e.target.value)); }
+  c.querySelectorAll(".opcoes button").forEach((b) => b.addEventListener("click", () => {
+    escolhaOpcao[b.dataset.gop] = Number(b.dataset.op);
+    mostrar();
+  }));
   c.querySelectorAll(".escolha button").forEach((b) => b.addEventListener("click", () => {
     if (b.dataset.grupo) {
       // 5.51: a resposta do grupo vale para todos os itens pendentes dele.
@@ -502,7 +569,11 @@ function mostrar(msg) {
     mostrar();
   }));
   const todos = $("todos");
-  if (todos) todos.addEventListener("click", () => { pend.forEach((l) => (resposta[l.id] = true)); mostrar(); });
+  if (todos) todos.addEventListener("click", () => {
+    gruposOpcao().forEach((g) => { if (escolhaOpcao[g.id] === undefined) escolhaOpcao[g.id] = g.contada; });
+    pend.filter((l) => !idsGruposOp.has(l.grupo_id)).forEach((l) => (resposta[l.id] = true));
+    mostrar();
+  });
   const enviar = $("enviar");
   if (enviar && !faltam) enviar.addEventListener("click", enviarResposta);
   $("imprimir").addEventListener("click", () => window.print());
@@ -527,7 +598,7 @@ async function enviarResposta() {
     }
     const atual = await rpc("portal_itens", { p_token: token });
     dados = normalizar(atual.erro ? r : atual);
-    resposta = {}; window.__motivo = "";
+    resposta = {}; escolhaOpcao = {}; window.__motivo = "";
     mostrar("Resposta enviada! A oficina já recebeu e vai seguir com os itens aprovados.");
     window.scrollTo(0, 0);
   } catch (e) {
