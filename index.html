@@ -61,6 +61,9 @@
   td { padding: 6px 0; border-bottom: 1px solid var(--borda); vertical-align: top; }
   td.valor { text-align: right; white-space: nowrap; padding-left: 12px; }
   tr.total td { border-bottom: 0; font-weight: 700; font-size: 1.02rem; padding-top: 10px; }
+  .notas { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--borda); }
+  .nota { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+  .nota .link { margin-left: 14px; }
   .avaliar { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--borda); }
   .estrelas { display: flex; gap: 4px; margin: 6px 0; }
   .estrelas button { background: none; font-size: 2rem; line-height: 1; color: var(--borda); padding: 2px; }
@@ -212,8 +215,47 @@ function cartaoOs(os) {
       <table>${itens || `<tr><td class="vazio">Ainda não há itens nesta OS.</td><td></td></tr>`}${desconto}
       <tr class="total"><td>Total</td><td class="valor">${reais(os.total)}</td></tr></table>
     </details>
+    ${notasOs(os)}
     ${avaliacao}
   </article>`;
+}
+
+// Notas fiscais da OS (o XML é do cliente: Ajuste SINIEF 07/05, cl. 7ª, § 7º).
+function notasOs(os) {
+  if (!os.notas || !os.notas.length) return "";
+  return `<div class="notas"><strong>Notas fiscais</strong>${os.notas.map((n) => `<div class="nota">
+    <span>${n.modelo === "nfse" ? "NFS-e (serviços)" : "NF-e (peças)"}${n.numero ? ` nº ${esc(n.numero)}` : ""}${n.situacao === "cancelada" ? ` <span class="meta">· cancelada</span>` : ""}</span>
+    <span><button class="link" data-nota="${n.id}" data-tipo="pdf">Baixar PDF</button><button class="link" data-nota="${n.id}" data-tipo="xml">Baixar XML</button></span></div>`).join("")}
+    <p class="erro" hidden></p></div>`;
+}
+
+function baixar(blob, nome) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = nome;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+async function baixarNota(btn) {
+  const erro = btn.closest(".notas").querySelector(".erro"), texto = btn.textContent;
+  erro.hidden = true;
+  btn.disabled = true; btn.textContent = "Baixando...";
+  try {
+    const tipo = btn.dataset.tipo;
+    const r = await rpc("portal_nota_arquivo", { p_documento: acesso.doc, p_nota_id: Number(btn.dataset.nota), p_tipo: tipo });
+    if (r.erro) throw new Error(r.erro);
+    if (tipo === "xml") {
+      baixar(new Blob([r.xml], { type: "application/xml" }), r.nome);
+      if (r.xml_cancelamento) baixar(new Blob([r.xml_cancelamento], { type: "application/xml" }), r.nome.replace(/\.xml$/, " - cancelamento.xml"));
+    } else {
+      if (!r.pdf) throw new Error("Não foi possível montar o PDF agora. Tente de novo em instantes.");
+      baixar(new Blob([Uint8Array.from(atob(r.pdf), (c) => c.charCodeAt(0))], { type: "application/pdf" }), r.nome || "nota.pdf");
+    }
+  } catch (err) { erro.textContent = err.message; erro.hidden = false; }
+  finally { btn.disabled = false; btn.textContent = texto; }
 }
 
 function formAvaliar(osId, nota, comentario) {
@@ -248,6 +290,8 @@ $("lista").addEventListener("click", (e) => {
     form.querySelectorAll(".estrelas button").forEach((b) => { const on = Number(b.dataset.n) <= n; b.classList.toggle("on", on); b.setAttribute("aria-checked", Number(b.dataset.n) === n); });
     return;
   }
+  const botaoNota = e.target.closest("[data-nota]");
+  if (botaoNota) { baixarNota(botaoNota); return; }
   const alterar = e.target.closest("[data-alterar]");
   if (alterar) {
     const os = dados.os.find((o) => o.id === Number(alterar.dataset.alterar));
