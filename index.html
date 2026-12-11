@@ -225,8 +225,23 @@ function notasOs(os) {
   if (!os.notas || !os.notas.length) return "";
   return `<div class="notas"><strong>Notas fiscais</strong>${os.notas.map((n) => `<div class="nota">
     <span>${n.modelo === "nfse" ? "NFS-e (serviços)" : "NF-e (peças)"}${n.numero ? ` nº ${esc(n.numero)}` : ""}${n.situacao === "cancelada" ? ` <span class="meta">· cancelada</span>` : ""}</span>
-    <span><button class="link" data-nota="${n.id}" data-tipo="pdf">Baixar PDF</button><button class="link" data-nota="${n.id}" data-tipo="xml">Baixar XML</button></span></div>`).join("")}
+    <span><button class="link" data-nota="${n.id}" data-tipo="pdf">Baixar PDF</button><button class="link" data-nota="${n.id}" data-tipo="imprimir">Imprimir</button><button class="link" data-nota="${n.id}" data-tipo="xml">Baixar XML</button></span></div>`).join("")}
     <p class="erro" hidden></p></div>`;
+}
+
+// Imprime o PDF da nota numa moldura escondida; no celular o navegador não imprime PDF assim: abre numa aba.
+function imprimirPdf(blob) {
+  const url = URL.createObjectURL(blob);
+  const celular = /iPad|iPhone|iPod|Android/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (celular) { const w = window.open(url, "_blank"); if (!w) window.location.href = url; return; }
+  const velho = document.getElementById("imprimir-pdf");
+  if (velho) { URL.revokeObjectURL(velho.src); velho.remove(); }
+  const f = document.createElement("iframe");
+  f.id = "imprimir-pdf";
+  f.style.cssText = "position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0";
+  f.onload = () => setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (e) { window.open(url, "_blank"); } }, 300);
+  f.src = url;
+  document.body.appendChild(f);
 }
 
 function baixar(blob, nome) {
@@ -242,17 +257,18 @@ function baixar(blob, nome) {
 async function baixarNota(btn) {
   const erro = btn.closest(".notas").querySelector(".erro"), texto = btn.textContent;
   erro.hidden = true;
-  btn.disabled = true; btn.textContent = "Baixando...";
+  btn.disabled = true; btn.textContent = btn.dataset.tipo === "imprimir" ? "Abrindo..." : "Baixando...";
   try {
     const tipo = btn.dataset.tipo;
-    const r = await rpc("portal_nota_arquivo", { p_documento: acesso.doc, p_nota_id: Number(btn.dataset.nota), p_tipo: tipo });
+    const r = await rpc("portal_nota_arquivo", { p_documento: acesso.doc, p_nota_id: Number(btn.dataset.nota), p_tipo: tipo === "imprimir" ? "pdf" : tipo });
     if (r.erro) throw new Error(r.erro);
     if (tipo === "xml") {
       baixar(new Blob([r.xml], { type: "application/xml" }), r.nome);
       if (r.xml_cancelamento) baixar(new Blob([r.xml_cancelamento], { type: "application/xml" }), r.nome.replace(/\.xml$/, " - cancelamento.xml"));
     } else {
       if (!r.pdf) throw new Error("Não foi possível montar o PDF agora. Tente de novo em instantes.");
-      baixar(new Blob([Uint8Array.from(atob(r.pdf), (c) => c.charCodeAt(0))], { type: "application/pdf" }), r.nome || "nota.pdf");
+      const pdf = new Blob([Uint8Array.from(atob(r.pdf), (c) => c.charCodeAt(0))], { type: "application/pdf" });
+      if (tipo === "imprimir") imprimirPdf(pdf); else baixar(pdf, r.nome || "nota.pdf");
     }
   } catch (err) { erro.textContent = err.message; erro.hidden = false; }
   finally { btn.disabled = false; btn.textContent = texto; }
