@@ -124,7 +124,7 @@ let dados = null, resposta = {};
 // 5.55: opção escolhida em cada grupo com opções (id da opção; 0 = não quero nenhuma).
 let escolhaOpcao = {};
 // 5.40: forma de pagamento escolhida pelo cliente (fica guardada entre uma tela e outra).
-const PG = { entrada: "", resto: "", bandeira: "", entradaParc: "", partes: [] };
+const PG = { entrada: "", resto: "", bandeira: "", entradaParc: "", partes: [], intervalo: "", base: 0 };
 const centavos = (v) => Math.round(v * 100) / 100;
 // 5.59: o cliente divide o restante: partes com valor e forma (à vista) e o que falta vai no "Como vai pagar".
 const FORMAS_PARTE = ["Pix", "Dinheiro", "Cartão de débito", "Cartão de crédito à vista"];
@@ -147,6 +147,11 @@ let FALTA_OPCAO = "";
 
 /** 5.48: bandeiras do cartão com as taxas do crédito por parcela (vazio = banco antigo, usa os fatores). */
 function bandeirasLink() { return (dados.pagamento && dados.pagamento.bandeiras) || []; }
+/** 5.65: boleto parcelado (regra da oficina: a partir de R$ X, até N vezes, a cada 15, 20 ou 30 dias); nulo = não oferece. */
+function boletoLink() {
+  const b = dados.pagamento && dados.pagamento.boleto;
+  return b && Number(b.vezes) >= 1 && PG.base >= Number(b.minimo || 0) - 0.009 ? b : null;
+}
 
 /** Texto de uma opção do cartão: "3x de R$ 100,00 sem juros" ou "3x de R$ 103,00 (total R$ 309,00, com juros)". */
 function textoCartao(x) {
@@ -185,6 +190,7 @@ function opcoesCartao(valor) {
 function secaoPagamento(base) {
   const pg = dados.pagamento;
   if (!pg || !dados.pode_aprovar || !(base > 0)) return "";
+  PG.base = base;
   const perc = Number(pg.entrada_perc || 0);
   const entrada = perc > 0 ? centavos(base * perc / 100) : 0;
   const resto = centavos(base - entrada);
@@ -230,6 +236,11 @@ function secaoPagamento(base) {
           </select></label>` : ""}
       <label>Como vai pagar ${PG.partes.length ? "o que falta" : perc > 0 ? "o restante" : ""}
         <select id="pg-resto" ${est}>${opcoesResto(centavos(resto - somaPartes()))}</select></label>
+      ${PG.resto.startsWith("boleto:") && boletoLink() ? `<label>De quanto em quanto tempo vence cada boleto
+        <select id="pg-intervalo" ${est}>
+          <option value="">Escolha…</option>
+          ${(boletoLink().intervalos || [15, 20, 30]).map((d) => `<option value="${d}" ${PG.intervalo === String(d) ? "selected" : ""}>A cada ${d} dias</option>`).join("")}
+        </select></label>` : ""}
       ${PAG_ITENS.aprovados.length ? `<p class="meta" id="pg-aviso">Ao confirmar, você aprova ${PAG_ITENS.aprovados.length === 1 ? "o item que ainda espera" : "os " + PAG_ITENS.aprovados.length + " itens que ainda esperam"} sua resposta (${reais(PAG_ITENS.valor)})${PAG_ITENS.recusados.length ? ", recusa " + (PAG_ITENS.recusados.length === 1 ? "o item marcado" : "os " + PAG_ITENS.recusados.length + " itens marcados") + " com Não quero" : ""} e escolhe a forma de pagamento acima.</p>` : ""}
       ${FALTA_OPCAO ? `<p class="meta">Escolha a opção de ${esc(FALTA_OPCAO)} acima para ver o valor certo e enviar o pagamento.</p>` : ""}
       <button type="button" class="principal" id="pg-enviar" ${FALTA_OPCAO ? "disabled" : ""}>${PAG_ITENS.aprovados.length || PAG_ITENS.recusados.length ? "Aprovar e confirmar pagamento" : "Enviar forma de pagamento"}</button>
@@ -252,7 +263,16 @@ function opcoesResto(resto) {
   return `<option value="">Escolha…</option>` +
     ["Pix", "Dinheiro", "Cartão de débito"].map((o) => `<option value="vista:${o}" ${PG.resto === "vista:" + o ? "selected" : ""}>À vista no ${o}: ${reais(resto)}</option>`).join("") +
     (cartao.length ? cartao.map((x) => `<option value="cartao:${x.n}" ${PG.resto === "cartao:" + x.n ? "selected" : ""}>Cartão de crédito em ${textoCartao(x)}</option>`).join("")
-      : bandeirasLink().length ? `<option value="" disabled>Cartão de crédito: escolha a bandeira acima</option>` : "");
+      : bandeirasLink().length ? `<option value="" disabled>Cartão de crédito: escolha a bandeira acima</option>` : "") +
+    opcoesBoleto(resto);
+}
+
+/** 5.65: boleto em 1x até N vezes, sem juros (as parcelas vencem a cada 15, 20 ou 30 dias, escolhidos abaixo). */
+function opcoesBoleto(resto) {
+  const b = boletoLink();
+  if (!b) return "";
+  return Array.from({ length: Number(b.vezes) }, (_, i) => i + 1).map((n) =>
+    `<option value="boleto:${n}" ${PG.resto === "boleto:" + n ? "selected" : ""}>Boleto ${n === 1 ? "à vista" : "em " + n + "x de " + reais(centavos(resto / n))}${n > 1 ? " (sem juros)" : ""}</option>`).join("");
 }
 
 function ligarPagamento(base) {
@@ -262,7 +282,14 @@ function ligarPagamento(base) {
   if (ent) ent.addEventListener("change", (e) => { PG.entrada = e.target.value; if (PG.entrada !== "Cartão de crédito") PG.entradaParc = ""; mostrar(); });
   const entParc = $("pg-entrada-parc");
   if (entParc) entParc.addEventListener("change", (e) => (PG.entradaParc = e.target.value));
-  res.addEventListener("change", (e) => (PG.resto = e.target.value));
+  res.addEventListener("change", (e) => {
+    // 5.65: entrou ou saiu do boleto: refaz a tela para mostrar (ou tirar) o intervalo dos vencimentos.
+    const eraBoleto = PG.resto.startsWith("boleto:");
+    PG.resto = e.target.value;
+    if (eraBoleto !== PG.resto.startsWith("boleto:")) mostrar();
+  });
+  const intv = $("pg-intervalo");
+  if (intv) intv.addEventListener("change", (e) => (PG.intervalo = e.target.value));
   // 5.59: partes do pagamento. Digitar o valor atualiza o que falta e as parcelas do cartão sem refazer a tela.
   const dividir = $("pg-dividir");
   if (dividir) dividir.addEventListener("click", () => {
@@ -318,6 +345,15 @@ function ligarPagamento(base) {
     if (tipo === "vista") {
       restoTxt = `${reais(falta)} à vista no ${valor}`;
       Object.assign(p, { restante_forma: valor, parcelas: 1, valor_parcela: falta, total: centavos((xe ? xe.total : entrada) + somaP + falta) });
+    } else if (tipo === "boleto") {
+      // 5.65: boleto parcelado: só registra as parcelas (a oficina lança e manda os boletos).
+      const n = Number(valor);
+      if (!PG.intervalo) return ($("pg-erro").textContent = "Escolha de quanto em quanto tempo vence cada boleto");
+      const parcela = centavos(falta / n);
+      restoTxt = n > 1 ? `${reais(falta)} no boleto em ${n}x de ${reais(parcela)} a cada ${PG.intervalo} dias`
+        : `${reais(falta)} no boleto, vencendo em ${PG.intervalo} dias`;
+      Object.assign(p, { restante_forma: "Boleto", parcelas: n, valor_parcela: parcela, intervalo_dias: Number(PG.intervalo),
+        total: centavos((xe ? xe.total : entrada) + somaP + falta) });
     } else {
       const x = opcoesCartao(falta).find((o) => String(o.n) === valor);
       if (!x) return ($("pg-erro").textContent = "Escolha a bandeira e as parcelas do cartão de novo");
