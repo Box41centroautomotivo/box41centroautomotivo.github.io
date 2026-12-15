@@ -29,7 +29,7 @@
   <script>
     // Versão desta página (trocada na publicação). O Safari e o app na tela inicial do iPhone guardam a página antiga:
     // ao abrir, confere a versão publicada (sem cache) e, se saiu outra, recarrega com a nova.
-    var VERSAO = '5.69';
+    var VERSAO = '5.70';
     var IOS = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     // Opções do endereço (usadas na página de teste): isca=0|pd, desloc=0, a11y=0, teste=campos, seguro=1, diag=0, css=0,
     // semext=bvbi,multidraw,todas (ou nomes de extensões WebGL). Sem opção, a página funciona como sempre.
@@ -70,6 +70,9 @@
     // Log de erros (Supabase, tabela erro_app): grava quando a página não abre, com o modelo do aparelho e a versão.
     // "reservado": não conta no limite (usado só pelo relatório do teclado, que sai uma vez).
     var reportados = 0;
+    // 5.70: os diagnósticos do iPhone (Teclado iPhone, Tela ao digitar, Diagnóstico iPhone, Extensões WebGL iPhone)
+    // não vão mais para o log: enchiam a lista de erros sem ser erro. Para ligar de novo num aparelho: ?diaglog=1.
+    var LOG_DIAG_IPHONE = OPCOES.diaglog === '1';
     function reportar(msg, tela, reservado) {
       if (!reservado && ++reportados > 10) return;  // no máximo 10 por abertura da página
       try {
@@ -131,6 +134,7 @@
       var enviar = function () {
         if (!inicio || enviado) return;
         enviado = true;
+        if (!LOG_DIAG_IPHONE) return;
         reportar('Teclado iPhone: ih' + alturaCheia + ' iw' + window.innerWidth + ' dpr' + window.devicePixelRatio +
           (location.search ? ' ' + location.search.slice(0, 60) : '') + ' | ' + linhas.join('; '), 'Teclado iPhone', true);
       };
@@ -179,6 +183,7 @@
       // Tela branca ao digitar (iOS 27, 5.41.1): retrato da tela 0,8 s e 2,5 s depois do foco no campo (só as 2 primeiras vezes).
       var retratos = 0;
       var retratoDigitar = function (quando) {
+        if (!LOG_DIAG_IPHONE) return;
         var cv = canvasApp(), r = cv && cv.getBoundingClientRect();
         var base = 'Tela ao digitar ' + quando + ': ' + (navigator.standalone ? 'app da tela inicial' : 'Safari') +
           ', ih' + window.innerHeight + ' iw' + window.innerWidth + ', vv ' + Math.round(vv.width) + 'x' + Math.round(vv.height) +
@@ -343,7 +348,7 @@
         return ', quadros ' + st.raf + ', desenhos ' + st.draws + ', limpezas ' + st.clears + ', pixel do meio ' + st.pixel +
           (glAtual ? ', erroGL ' + glAtual.getError() : '') + ', webgl ' + st.attrs;
       };
-      if (IOS) setTimeout(function () {
+      if (IOS && LOG_DIAG_IPHONE) setTimeout(function () {
         if (document.getElementById('carregando')) return;
         var raiz = document.body.shadowRoot || document;
         var c = raiz.querySelector('canvas') || document.querySelector('canvas') || window.__canvasApp;
