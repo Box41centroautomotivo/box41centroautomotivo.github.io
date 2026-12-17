@@ -29,7 +29,7 @@
   <script>
     // Versão desta página (trocada na publicação). O Safari e o app na tela inicial do iPhone guardam a página antiga:
     // ao abrir, confere a versão publicada (sem cache) e, se saiu outra, recarrega com a nova.
-    var VERSAO = '5.71';
+    var VERSAO = '5.72';
     var IOS = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     // Opções do endereço (usadas na página de teste): isca=0|pd, desloc=0, a11y=0, teste=campos, seguro=1, diag=0, css=0,
     // semext=bvbi,multidraw,todas (ou nomes de extensões WebGL). Sem opção, a página funciona como sempre.
@@ -278,6 +278,26 @@
       }, 500);
       window.addEventListener('pagehide', enviar);
       document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') enviar(); });
+    })();
+    // 5.72: depois da câmera (ou da escolha de arquivo) o iPhone devolve a página e o app ficava desenhado no tamanho
+    // que a página tinha com a câmera aberta (pequeno, na metade de cima, resto preto). Ao voltar, muda a altura da
+    // página por um quadro e avisa "resize": o app mede a área de novo e redesenha no tamanho certo.
+    (function () {
+      var reajustar = function () {
+        var b = document.body;
+        if (!b || document.getElementById('carregando')) return;
+        b.style.height = (window.innerHeight - 1) + 'px';
+        window.requestAnimationFrame(function () {
+          b.style.height = '';
+          try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+        });
+      };
+      var depois = function () { [60, 400, 1200].forEach(function (t) { setTimeout(reajustar, t); }); };
+      window.__reajustarTela = depois;
+      document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') depois(); });
+      window.addEventListener('pageshow', depois);
+      window.addEventListener('focus', depois);
+      window.addEventListener('orientationchange', depois);
     })();
     // Tela branca no iPhone: o app desenha numa área WebGL. Grava se ela não abrir ou se perder (memória de vídeo)
     // e, no iPhone/iPad, um retrato da tela uns segundos depois de abrir.
