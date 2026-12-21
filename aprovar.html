@@ -117,6 +117,18 @@ const CHAVE = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJl
 const $ = (id) => document.getElementById(id);
 const reais = (v) => Number(v || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const qtd = (v) => Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+/** 5.76: saldo de cashback do cliente e quanto esta OS devolve (só se a oficina mostra no link). */
+function cashbackHtml() {
+  const cb = dados && dados.cashback;
+  if (!cb) return "";
+  const saldo = Number(cb.saldo || 0), perc = Number(cb.perc || 0);
+  const vence = cb.validade ? String(cb.validade).slice(0, 10).split("-").reverse().join("/") : "";
+  let h = "";
+  if (saldo > 0) h += `<p class="meta" style="margin-top:10px"><b>Você tem ${reais(saldo)} de cashback</b>${vence ? " (o primeiro vence em " + vence + ")" : ""}. ` +
+    `Peça para usar como desconto (até ${Number(cb.limite_uso_perc || 50).toLocaleString("pt-BR")}% da OS).</p>`;
+  if (cb.ligado_os && perc > 0) h += `<p class="meta">Pagando esta OS, você ganha ${perc.toLocaleString("pt-BR")}% de volta em cashback para o próximo serviço.</p>`;
+  return h;
+}
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const dataBr = (s) => { if (!s) return ""; const [d, h] = String(s).replace("T", " ").split(" "); const [a, m, di] = d.split("-"); return `${di}/${m}/${a}` + (h ? " " + h.slice(0, 5) : ""); };
 const token = new URLSearchParams(location.search).get("t") || "";
@@ -150,7 +162,8 @@ function bandeirasLink() { return (dados.pagamento && dados.pagamento.bandeiras)
 /** 5.65: boleto parcelado (regra da oficina: a partir de R$ X, até N vezes, a cada 15, 20 ou 30 dias); nulo = não oferece. */
 function boletoLink() {
   const b = dados.pagamento && dados.pagamento.boleto;
-  return b && Number(b.vezes) >= 1 && PG.base >= Number(b.minimo || 0) - 0.009 ? b : null;
+  // 5.66: também quando a oficina só oferece listas de prazos (28/56/84...).
+  return b && (Number(b.vezes) >= 1 || (b.prazos || []).length) && PG.base >= Number(b.minimo || 0) - 0.009 ? b : null;
 }
 
 /** Texto de uma opção do cartão: "3x de R$ 100,00 sem juros" ou "3x de R$ 103,00 (total R$ 309,00, com juros)". */
@@ -271,8 +284,11 @@ function opcoesResto(resto) {
 function opcoesBoleto(resto) {
   const b = boletoLink();
   if (!b) return "";
-  return Array.from({ length: Number(b.vezes) }, (_, i) => i + 1).map((n) =>
-    `<option value="boleto:${n}" ${PG.resto === "boleto:" + n ? "selected" : ""}>Boleto ${n === 1 ? "à vista" : "em " + n + "x de " + reais(centavos(resto / n))}${n > 1 ? " (sem juros)" : ""}</option>`).join("");
+  return Array.from({ length: Number(b.vezes) || 0 }, (_, i) => i + 1).map((n) =>
+    `<option value="boleto:${n}" ${PG.resto === "boleto:" + n ? "selected" : ""}>Boleto ${n === 1 ? "à vista" : "em " + n + "x de " + reais(centavos(resto / n))}${n > 1 ? " (sem juros)" : ""}</option>`).join("") +
+    // 5.66: listas de prazos da oficina ("Boleto 28/56/84 dias: 3x de R$ 100,00").
+    (b.prazos || []).map((l, i) =>
+      `<option value="prazos:${i}" ${PG.resto === "prazos:" + i ? "selected" : ""}>Boleto ${l.join("/")} dias: ${l.length}x de ${reais(centavos(resto / l.length))}${l.length > 1 ? " (sem juros)" : ""}</option>`).join("");
 }
 
 function ligarPagamento(base) {
@@ -353,6 +369,14 @@ function ligarPagamento(base) {
       restoTxt = n > 1 ? `${reais(falta)} no boleto em ${n}x de ${reais(parcela)} a cada ${PG.intervalo} dias`
         : `${reais(falta)} no boleto, vencendo em ${PG.intervalo} dias`;
       Object.assign(p, { restante_forma: "Boleto", parcelas: n, valor_parcela: parcela, intervalo_dias: Number(PG.intervalo),
+        total: centavos((xe ? xe.total : entrada) + somaP + falta) });
+    } else if (tipo === "prazos") {
+      // 5.66: boleto numa das listas de prazos da oficina (ex.: 28/56/84 dias do pagamento).
+      const l = ((boletoLink() || {}).prazos || [])[Number(valor)];
+      if (!l) return ($("pg-erro").textContent = "Escolha o prazo do boleto de novo");
+      const parcela = centavos(falta / l.length);
+      restoTxt = `${reais(falta)} no boleto em ${l.length}x de ${reais(parcela)} (${l.join("/")} dias)`;
+      Object.assign(p, { restante_forma: "Boleto", parcelas: l.length, valor_parcela: parcela, prazos_dias: l,
         total: centavos((xe ? xe.total : entrada) + somaP + falta) });
     } else {
       const x = opcoesCartao(falta).find((o) => String(o.n) === valor);
@@ -641,6 +665,7 @@ function mostrar(msg) {
         ${Number(t.desconto_os) > 0 ? `<div class="linha"><span>Itens</span><span>${reais(t.liquido)}</span></div>
           <div class="linha"><span>Desconto da OS</span><span>- ${reais(t.desconto_os)}</span></div>` : ""}
         <div class="total"><span>Total da OS</span><span>${reais(t.total)}</span></div>`}
+      ${cashbackHtml()}
       ${pend.length ? `
         <div id="motivo-bloco" ${algumNao ? "" : "hidden"}>
           <p class="meta" style="margin-top:14px">Quer contar por que não aprovou? (opcional)</p>
