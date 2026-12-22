@@ -73,6 +73,9 @@
   .ok { background: rgba(52,194,122,.12); border-left: 3px solid var(--verde); padding: 10px 12px; border-radius: 6px; margin: 0 0 16px; }
   footer { text-align: center; color: var(--suave); font-size: .85rem; padding: 0 16px 32px; }
   @media (max-width: 759px) {
+    /* Dedo no celular: botões com pelo menos 48px de altura. */
+    .escolha { gap: 8px; }
+    .escolha button, .opcoes button, .secundario { min-height: 48px; }
     thead { display: none; }
     table, tbody, tfoot, tr, td { display: block; width: 100%; }
     tr { border-bottom: 1px solid var(--borda); padding: 10px 0; }
