@@ -9,11 +9,14 @@
   <meta name="apple-mobile-web-app-title" content="OficinaControl">
   <meta name="theme-color" content="#111111">
   <meta name="application-name" content="OficinaControl">
-  <meta name="version" content="5.78">
+  <meta name="version" content="5.79">
   <title>OficinaControl</title>
   <link rel="apple-touch-icon" href="icone.png">
   <link rel="icon" href="icone.png">
   <link rel="manifest" href="manifest.json">
+  <!-- 5.79: os logos vêm junto com o programa (antes, só depois dele). -->
+  <link rel="preload" as="fetch" crossorigin href="logo.png">
+  <link rel="preload" as="fetch" crossorigin href="logo_impressao.png">
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #111; overscroll-behavior: none; }
     /* iPhone: a página não rola e a altura não muda; com o teclado aberto ela é deslocada para cima (script). */
@@ -31,7 +34,7 @@
   <script>
     // Versão desta página (trocada na publicação). O Safari e o app na tela inicial do iPhone guardam a página antiga:
     // ao abrir, confere a versão publicada (sem cache) e, se saiu outra, recarrega com a nova.
-    var VERSAO = '5.78';
+    var VERSAO = '5.79';
     var IOS = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     // Opções do endereço (usadas na página de teste): isca=0|pd, desloc=0, a11y=0, teste=campos, seguro=1, diag=0, css=0,
     // semext=bvbi,multidraw,todas (ou nomes de extensões WebGL). Sem opção, a página funciona como sempre.
@@ -313,8 +316,8 @@
         setTimeout(function () { if (!feito) { feito = true; cb('sem quadro novo em 1,5 s (quadros ' + quadros + '>' + st.raf + ', contexto ' + (glAtual ? (glAtual.isContextLost() ? 'PERDIDO' : 'ok') : 'nenhum') + ')'); } }, 1500);
       };
       window.__contadores = function () { return 'quadros ' + st.raf + ' desenhos ' + st.draws; };
-      // ?diag=0: não mexe nos quadros nem nos desenhos do app (só avisa se o WebGL não abrir), para ver se a medição atrapalha.
-      var medir = OPCOES.diag !== '0';
+      // 5.79: a medição lê um ponto da tela a cada 20 quadros e segura a placa de vídeo: só com ?diag=1 (ou ?diaglog=1).
+      var medir = OPCOES.diag === '1' || LOG_DIAG_IPHONE;
       if (medir) try {
         var origRaf = window.requestAnimationFrame;
         window.requestAnimationFrame = function (cb) {
@@ -352,15 +355,17 @@
           if (/webgl/.test(String(tipo)) && ctx && !window.__canvasApp) window.__canvasApp = this;
           if (/webgl/.test(String(tipo))) {
             if (!ctx) reportar('WebGL não abriu (' + tipo + ')');
-            else if (medir && !this.__vigiado) {
+            else if (!this.__vigiado) {
               this.__vigiado = true;
               this.addEventListener('webglcontextlost', function () { reportar('WebGL perdido (memória de vídeo?)'); });
+              if (medir) {
               ['drawElements', 'drawArrays', 'clear'].forEach(function (n) {
                 var o = ctx[n];
                 if (typeof o === 'function') ctx[n] = function () { if (n === 'clear') st.clears++; else st.draws++; return o.apply(ctx, arguments); };
               });
               glAtual = ctx;
               try { st.attrs = JSON.stringify(ctx.getContextAttributes()); } catch (e) {}
+              }
             }
           }
           return ctx;

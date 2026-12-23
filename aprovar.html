@@ -114,7 +114,7 @@
   <div class="nao-imprimir" style="margin-top:8px"><a href="./" style="color:var(--laranja)">Ver o andamento das suas OS (Acompanhe sua OS)</a></div></footer>
 
 <script>
-const VERSAO_PAGINA = "aprovar 5.59";
+const VERSAO_PAGINA = "aprovar 5.79";
 const SUPABASE = "https://sgzcsdsdjuspcdaxxggb.supabase.co";
 const CHAVE = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNnemNzZHNkanVzcGNkYXh4Z2diIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI4NjI0MTUsImV4cCI6MjEwODQzODQxNX0.0LobydfLKEfC9XZdBGOIN88ycAapcEosOxLHa3rz1Yg";
 const $ = (id) => document.getElementById(id);
@@ -151,10 +151,16 @@ function numeroBr(t) {
   return isFinite(n) && n > 0 ? centavos(n) : 0;
 }
 const somaPartes = () => centavos(PG.partes.reduce((a, pt) => a + numeroBr(pt.valor), 0));
+/** 5.79: entrada do serviço: a que falta pagar (perc) ou o que a oficina já recebeu (paga), que não é pedido de novo. */
+function entradaLink(base) {
+  const pago = centavos(Number(dados.recebido || 0));
+  if (pago > 0) return { perc: 0, valor: Math.min(pago, base), paga: true };
+  const perc = Number((dados.pagamento && dados.pagamento.entrada_perc) || 0);
+  return { perc, valor: perc > 0 ? centavos(base * perc / 100) : 0, paga: false };
+}
 /** Restante (sem a entrada) menos as partes: o que vai no "Como vai pagar". */
 function faltaPagar(base) {
-  const perc = Number((dados.pagamento && dados.pagamento.entrada_perc) || 0);
-  return centavos(base - (perc > 0 ? centavos(base * perc / 100) : 0) - somaPartes());
+  return centavos(base - entradaLink(base).valor - somaPartes());
 }
 // 5.42: escolher o pagamento aprova os itens que ainda esperam resposta (menos os marcados "Não quero").
 let PAG_ITENS = { mostrados: [], aprovados: [], recusados: [], valor: 0 };
@@ -207,9 +213,9 @@ function secaoPagamento(base) {
   const pg = dados.pagamento;
   if (!pg || !dados.pode_aprovar || !(base > 0)) return "";
   PG.base = base;
-  const perc = Number(pg.entrada_perc || 0);
-  const entrada = perc > 0 ? centavos(base * perc / 100) : 0;
+  const { perc, valor: entrada, paga } = entradaLink(base);
   const resto = centavos(base - entrada);
+  if (paga && !(resto > 0.009)) return "";
   const est = 'style="display:block;width:100%;padding:10px;margin:6px 0 12px;font-size:16px;border-radius:8px"';
   const escolha = pg.escolha;
   return `
@@ -229,7 +235,8 @@ function secaoPagamento(base) {
           </select></label>
         ${PG.entrada === "Cartão de crédito" ? `<label>Parcelas da entrada no cartão
           <select id="pg-entrada-parc" ${est}>${opcoesEntrada(entrada)}</select></label>` : ""}` : ""}
-      <div class="linha"><span>${perc > 0 ? "Restante" : "Total"}</span><span>${reais(resto)}</span></div>
+      ${paga ? `<div class="linha"><span>Já recebemos</span><span>${reais(entrada)}</span></div>` : ""}
+      <div class="linha"><span>${perc > 0 || paga ? "Restante" : "Total"}</span><span>${reais(resto)}</span></div>
       ${PG.partes.map((pt, i) => `
         <div class="parte" style="border:1px solid var(--borda);border-radius:10px;padding:8px 10px;margin:8px 0">
           <label>Parte ${i + 1}: valor (R$)
@@ -250,7 +257,7 @@ function secaoPagamento(base) {
             <option value="">Escolha…</option>
             ${bandeirasLink().map((b) => `<option ${PG.bandeira === b.nome ? "selected" : ""}>${esc(b.nome)}</option>`).join("")}
           </select></label>` : ""}
-      <label>Como vai pagar ${PG.partes.length ? "o que falta" : perc > 0 ? "o restante" : ""}
+      <label>Como vai pagar ${PG.partes.length ? "o que falta" : perc > 0 || paga ? "o restante" : ""}
         <select id="pg-resto" ${est}>${opcoesResto(centavos(resto - somaPartes()))}</select></label>
       ${PG.resto.startsWith("boleto:") && boletoLink() ? `<label>De quanto em quanto tempo vence cada boleto
         <select id="pg-intervalo" ${est}>
@@ -341,9 +348,7 @@ function ligarPagamento(base) {
     if (ep) { const entrada = centavos(base * perc / 100); if (!opcoesCartao(entrada).some((o) => String(o.n) === PG.entradaParc)) PG.entradaParc = ""; ep.innerHTML = opcoesEntrada(entrada); }
   });
   bt.addEventListener("click", async () => {
-    const pg = dados.pagamento || {};
-    const perc = Number(pg.entrada_perc || 0);
-    const entrada = perc > 0 ? centavos(base * perc / 100) : 0;
+    const { perc, valor: entrada, paga } = entradaLink(base);
     const resto = centavos(base - entrada);
     if (perc > 0 && !PG.entrada) return ($("pg-erro").textContent = "Escolha como vai pagar a entrada");
     // 5.52: entrada no cartão parcelado: bandeira e parcelas.
@@ -360,7 +365,7 @@ function ligarPagamento(base) {
     if (partes.length && !(falta > 0.009)) return ($("pg-erro").textContent = `As partes (${reais(somaP)}) fecham ou passam o ${perc > 0 ? "restante" : "total"} de ${reais(resto)}: diminua uma delas e escolha abaixo como paga o que falta`);
     if (!PG.resto) return ($("pg-erro").textContent = "Escolha como vai pagar" + (partes.length ? " o que falta" : perc > 0 ? " o restante" : ""));
     const [tipo, valor] = PG.resto.split(":");
-    let restoTxt, p = { entrada_forma: perc > 0 ? PG.entrada : "", entrada_valor: perc > 0 ? entrada : "" };
+    let restoTxt, p = { entrada_forma: perc > 0 ? PG.entrada : "", entrada_valor: perc > 0 || paga ? entrada : "" };
     if (tipo === "vista") {
       restoTxt = `${reais(falta)} à vista no ${valor}`;
       Object.assign(p, { restante_forma: valor, parcelas: 1, valor_parcela: falta, total: centavos((xe ? xe.total : entrada) + somaP + falta) });
@@ -397,7 +402,7 @@ function ligarPagamento(base) {
     });
     if (xe) Object.assign(p, { entrada_bandeira: PG.bandeira, entrada_parcelas: xe.n, entrada_total: xe.total });
     const entradaTxt = xe ? `no cartão de crédito ${PG.bandeira} em ${textoCartao(xe)}` : `no ${PG.entrada}`;
-    p.resumo = perc > 0 ? `entrada de ${reais(entrada)} (${perc.toLocaleString("pt-BR")}%) ${entradaTxt}; restante ${restoTxt}` : restoTxt;
+    p.resumo = perc > 0 ? `entrada de ${reais(entrada)} (${perc.toLocaleString("pt-BR")}%) ${entradaTxt}; restante ${restoTxt}` : paga ? `já pago ${reais(entrada)}; restante ${restoTxt}` : restoTxt;
     const textoBotao = bt.textContent;
     bt.disabled = true; bt.textContent = "Enviando…";
     try {
@@ -668,6 +673,9 @@ function mostrar(msg) {
         ${Number(t.desconto_os) > 0 ? `<div class="linha"><span>Itens</span><span>${reais(t.liquido)}</span></div>
           <div class="linha"><span>Desconto da OS</span><span>- ${reais(t.desconto_os)}</span></div>` : ""}
         <div class="total"><span>Total da OS</span><span>${reais(t.total)}</span></div>`}
+      ${Number(dados.recebido) > 0 ? `
+        <div class="linha" style="margin-top:8px"><span>Já recebemos</span><span>${reais(dados.recebido)}</span></div>
+        <div class="linha"><b>Falta pagar</b><b>${reais(Math.max(0, centavos((t.aguardando > 0 && dados.pode_aprovar ? (faltam ? valorPagamento : comEscolhas) : Number(t.total)) - Number(dados.recebido))))}</b></div>` : ""}
       ${cashbackHtml()}
       ${pend.length ? `
         <div id="motivo-bloco" ${algumNao ? "" : "hidden"}>
@@ -718,7 +726,17 @@ async function enviarResposta() {
       p_token: token,
       p_aprovados: pend.filter((l) => resposta[l.id] === true).map((l) => l.id),
       p_recusados: recusados,
+      // 5.79: o total que o cliente estava vendo; se a oficina mudou o orçamento depois, o banco não aceita a resposta.
+      ...(dados.recebido === undefined ? {} : { p_total: Number(dados.totais.total) }),
     });
+    if (r.mudou) {
+      const atual = await rpc("portal_itens", { p_token: token });
+      if (!atual.erro) { dados = normalizar(atual); resposta = {}; escolhaOpcao = {}; }
+      mostrar();
+      const aviso = $("erro-envio") || $("pg-erro");
+      if (aviso) { aviso.textContent = "A oficina mudou o orçamento enquanto você via. Confira os itens e o valor e responda de novo."; aviso.scrollIntoView({ block: "center" }); }
+      return;
+    }
     if (r.erro) throw new Error(r.erro);
     if (recusados.length && motivo) {
       try { await rpc("portal_motivo_recusa", { p_token: token, p_motivo: motivo }); } catch (e) { reportar("Motivo da recusa: " + e.message); }

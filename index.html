@@ -214,6 +214,8 @@ function cartaoOs(os) {
       ${os.defeito ? `<p class="meta">Motivo da visita: ${esc(os.defeito)}</p>` : ""}
       <table>${itens || `<tr><td class="vazio">Ainda não há itens nesta OS.</td><td></td></tr>`}${desconto}
       <tr class="total"><td>Total</td><td class="valor">${reais(os.total)}</td></tr></table>
+      ${Number(os.juros) > 0 ? `<p class="meta">Total no cartão parcelado, com ${reais(os.juros)} de juros. À vista: ${reais(os.total - os.juros)}.</p>` : ""}
+      ${Number(os.recebido) > 0 && os.status !== "entregue" ? `<p class="meta">Já recebemos ${reais(os.recebido)}.</p>` : ""}
     </details>
     ${notasOs(os)}
     ${avaliacao}
